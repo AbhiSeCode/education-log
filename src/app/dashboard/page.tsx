@@ -7,7 +7,7 @@ import { useRouter } from "next/navigation";
 import { SESSION_ENDED_URL, errorMessage, readJson } from "./_components/api";
 import { ChildrenTab } from "./_components/ChildrenTab";
 import { CodesTab } from "./_components/CodesTab";
-import { ChapterFormModal, CodeFormModal, CodeRevealModal, KidFormModal, StationeryFormModal } from "./_components/Forms";
+import { AssignKidsModal, ChapterFormModal, CodeFormModal, CodeRevealModal, KidFormModal, StationeryFormModal } from "./_components/Forms";
 import { BrandMark, Icon, type IconName } from "./_components/Icon";
 import { KidDetail } from "./_components/KidDetail";
 import { ConfirmDialog, type ConfirmOptions } from "./_components/Modal";
@@ -19,6 +19,7 @@ type ModalState =
   | { type: "kid"; kid: Kid | null }
   | { type: "code"; preset: CodePreset }
   | { type: "codeReveal"; code: string; name: string }
+  | { type: "assign"; code: Code }
   | { type: "stationery"; item: StationeryItem | null }
   | { type: "chapter" }
   | null;
@@ -216,6 +217,7 @@ export default function DashboardPage() {
               key={selectedKid.id}
               kid={selectedKid}
               user={user}
+              codes={codes}
               canManageKids={isCoordinator}
               onBack={() => navigate({ tab: "kids", kidId: null })}
               onEdit={() => setModal({ type: "kid", kid: selectedKid })}
@@ -232,6 +234,7 @@ export default function DashboardPage() {
             user={user}
             onCopy={copy}
             onCreate={(preset) => setModal({ type: "code", preset })}
+            onAssign={(code) => setModal({ type: "assign", code })}
             onRevoke={(code) => setConfirm({
               title: `Revoke ${code.displayName}’s code?`,
               message: <p>They will be signed out immediately{code.role === "volunteer" ? " and any unsaved session notes will be lost" : ""}. This cannot be undone.</p>,
@@ -301,6 +304,15 @@ export default function DashboardPage() {
           chapters={chapters}
           onClose={() => setModal(null)}
           onCreated={(code, name) => { setModal({ type: "codeReveal", code, name }); void reload("codes"); }}
+        />
+      )}
+      {modal?.type === "assign" && (
+        <AssignKidsModal
+          code={modal.code}
+          kids={kids}
+          codes={codes}
+          onClose={() => setModal(null)}
+          onSaved={(message) => { setModal(null); showNotice(message); void reload("codes"); }}
         />
       )}
       {modal?.type === "codeReveal" && <CodeRevealModal code={modal.code} name={modal.name} onCopy={copy} onClose={() => setModal(null)} />}

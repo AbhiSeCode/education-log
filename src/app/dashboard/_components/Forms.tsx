@@ -147,7 +147,7 @@ export function CodeFormModal({ preset, user, kids, codes, chapters, onClose, on
     if (role === "volunteer" && (kidIds.length < 1 || kidIds.length > MAX_VOLUNTEER_KIDS)) { setError(`Choose between 1 and ${MAX_VOLUNTEER_KIDS} children for this volunteer.`); return; }
     setBusy(true); setError("");
     try {
-      const result = await readJson<{ code: string }>("/api/codes", { method: "POST", body: JSON.stringify({ displayName, role, chapter, kidIds }) });
+      const result = await readJson<{ code: string }>("/api/codes", { method: "POST", body: JSON.stringify({ displayName, role, chapter, kidIds, moveAssigned: true }) });
       onCreated(result.code, displayName);
     } catch (reason) {
       const message = errorMessage(reason, "Could not create the code.");
@@ -172,17 +172,17 @@ export function CodeFormModal({ preset, user, kids, codes, chapters, onClose, on
         {role === "volunteer" && (
           <fieldset className="assign-fieldset">
             <legend>Assign children <span className={`assign-count ${selected.length > MAX_VOLUNTEER_KIDS ? "is-over" : ""}`}>{selected.length} of {MAX_VOLUNTEER_KIDS} selected</span></legend>
-            <span className="field-hint">Children who already have an active volunteer code are unavailable.</span>
+            <span className="field-hint">Picking a child who is with another volunteer moves them here. That volunteer keeps their code.</span>
             {chapterKids.length ? (
               <div className="assign-list">
                 {chapterKids.map((kid) => {
                   const checked = selected.includes(kid.id);
                   const reserved = reservedBy(kid.id);
-                  const disabled = !checked && (Boolean(reserved) || selected.length >= MAX_VOLUNTEER_KIDS);
+                  const disabled = !checked && selected.length >= MAX_VOLUNTEER_KIDS;
                   return (
                     <label className={`assign-option ${disabled ? "is-disabled" : ""}`} key={kid.id}>
                       <input type="checkbox" checked={checked} disabled={disabled} onChange={(event) => toggle(kid.id, event.target.checked)} />
-                      <span>{kid.name}{reserved && !checked ? <small>with {reserved.displayName}</small> : null}</span>
+                      <span>{kid.name}{reserved ? <small>{checked ? `moves from ${reserved.displayName}` : `with ${reserved.displayName}`}</small> : null}</span>
                     </label>
                   );
                 })}
@@ -193,6 +193,63 @@ export function CodeFormModal({ preset, user, kids, codes, chapters, onClose, on
         <div className="modal-actions">
           <button type="button" className="secondary-action" onClick={onClose}>Cancel</button>
           <button className="primary-action" disabled={busy}>{busy ? "Creating…" : "Create code"}</button>
+        </div>
+      </form>
+    </Modal>
+  );
+}
+
+type AssignProps = { code: Code; kids: Kid[]; codes: Code[]; onClose: () => void; onSaved: (message: string) => void };
+
+/** Changes the children on an active volunteer code. The volunteer keeps the same code and stays signed in. */
+export function AssignKidsModal({ code, kids, codes, onClose, onSaved }: AssignProps) {
+  const [selected, setSelected] = useState<string[]>(code.kidIds);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const chapterKids = kids.filter((kid) => kid.chapter === code.chapter);
+  const heldBy = (kidId: string) => codes.find((other) => other.id !== code.id && other.role === "volunteer" && codeIsActive(other) && other.kidIds.includes(kidId));
+  // Children with no one first, then children with other volunteers, so free children are easy to spot.
+  const ordered = [...chapterKids].sort((a, b) => Number(Boolean(heldBy(a.id))) - Number(Boolean(heldBy(b.id))));
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setBusy(true); setError("");
+    try {
+      const result = await readJson<{ movedFrom: string[] }>(`/api/codes/${code.id}`, { method: "PATCH", body: JSON.stringify({ kidIds: selected }) });
+      const moved = result.movedFrom.length ? ` Moved from ${result.movedFrom.join(", ")}.` : "";
+      onSaved(`${code.displayName}’s children updated. Their code stays the same.${moved}`);
+    } catch (reason) {
+      const message = errorMessage(reason, "Could not change the children.");
+      if (message) setError(message);
+    } finally { setBusy(false); }
+  }
+
+  return (
+    <Modal title={`Children for ${code.displayName}`} description="Their access code and sign-in stay the same. Changes show on their screen the next time it loads." onClose={onClose}>
+      <form className="modal-form" onSubmit={submit}>
+        <FormError message={error} />
+        <fieldset className="assign-fieldset">
+          <legend>Assigned children <span className={`assign-count ${selected.length > MAX_VOLUNTEER_KIDS ? "is-over" : ""}`}>{selected.length} of {MAX_VOLUNTEER_KIDS} selected</span></legend>
+          <span className="field-hint">Ticking a child who is with another volunteer moves them here. Unticking a child leaves them free to assign to someone else.</span>
+          {ordered.length ? (
+            <div className="assign-list">
+              {ordered.map((kid) => {
+                const checked = selected.includes(kid.id);
+                const holder = heldBy(kid.id);
+                const disabled = !checked && selected.length >= MAX_VOLUNTEER_KIDS;
+                return (
+                  <label className={`assign-option ${disabled ? "is-disabled" : ""}`} key={kid.id}>
+                    <input type="checkbox" checked={checked} disabled={disabled} onChange={(event) => setSelected((current) => event.target.checked ? [...current, kid.id] : current.filter((id) => id !== kid.id))} />
+                    <span>{kid.name}{holder ? <small>{checked ? `moves from ${holder.displayName}` : `with ${holder.displayName}`}</small> : null}</span>
+                  </label>
+                );
+              })}
+            </div>
+          ) : <p className="field-hint">No children in this chapter yet.</p>}
+        </fieldset>
+        <div className="modal-actions">
+          <button type="button" className="secondary-action" onClick={onClose}>Cancel</button>
+          <button className="primary-action" disabled={busy}>{busy ? "Saving…" : "Save children"}</button>
         </div>
       </form>
     </Modal>

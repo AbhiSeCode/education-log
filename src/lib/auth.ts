@@ -20,6 +20,7 @@ export type AccessCode = {
   expiresAt: Date | null;
   revokedAt?: Date;
   createdBy: ObjectId | null;
+  updatedAt?: Date;
 };
 
 export type SessionRecord = {

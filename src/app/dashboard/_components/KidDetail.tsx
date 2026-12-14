@@ -1,11 +1,11 @@
 "use client";
 
-import { FormEvent, useEffect, useMemo, useState } from "react";
+import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import { PROGRESS_LEVELS, SUBJECTS, type ProgressLevel, type Subject, type SubjectEntry } from "@/lib/lessons";
-import { errorMessage, prettyDate, readJson, relativeDay } from "./api";
+import { errorMessage, prettyDate, readJson, relativeDay, shortDate } from "./api";
 import { KidAvatar } from "./ChildrenTab";
 import { Icon } from "./Icon";
-import type { Kid, Lesson, User } from "./types";
+import type { Code, Kid, Lesson, User } from "./types";
 
 const progressLabel = (value: ProgressLevel) => PROGRESS_LEVELS.find((level) => level.value === value)?.label ?? "";
 
@@ -23,14 +23,14 @@ function LessonTags({ lesson }: { lesson: Lesson }) {
 }
 
 /** Pick any number of subjects for today; each picked subject gets its own progress choice. */
-function SubjectPicker({ value, onChange }: { value: SubjectEntry[]; onChange: (value: SubjectEntry[]) => void }) {
+function SubjectPicker({ value, onChange, legend = "Subjects covered today" }: { value: SubjectEntry[]; onChange: (value: SubjectEntry[]) => void; legend?: string }) {
   const picked = new Set(value.map((entry) => entry.subject));
   const toggle = (subject: Subject) => onChange(picked.has(subject) ? value.filter((entry) => entry.subject !== subject) : [...value, { subject, progress: null }]);
   const setProgress = (subject: Subject, progress: ProgressLevel) => onChange(value.map((entry) => entry.subject === subject ? { ...entry, progress } : entry));
 
   return (
     <fieldset className="subject-picker">
-      <legend>Subjects covered today <span className="field-hint">Choose all that apply</span></legend>
+      <legend>{legend} <span className="field-hint">Choose all that apply</span></legend>
       <div className="subject-chips">
         {SUBJECTS.map((subject) => (
           <button key={subject} type="button" className="subject-chip" aria-pressed={picked.has(subject)} onClick={() => toggle(subject)}>
@@ -103,9 +103,101 @@ function SessionForm({ kid, editableLesson, onSaved }: { kid: Kid; editableLesso
   );
 }
 
+const todayInIndia = () => new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata" }).format(new Date());
+const dayInIndia = (iso: string) => new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata" }).format(new Date(iso));
+const OTHER = "__other__";
+
+/**
+ * For admins and managers: record a session a volunteer forgot to log, credited to that volunteer,
+ * or correct one added this way earlier (then the date and volunteer stay as they were).
+ */
+function LateEntryForm({ kid, codes, lesson, onCancel, onSaved }: { kid: Kid; codes: Code[]; lesson?: Lesson; onCancel: () => void; onSaved: (message: string) => void }) {
+  const [date, setDate] = useState(todayInIndia);
+  const [teacher, setTeacher] = useState("");
+  const [subjects, setSubjects] = useState<SubjectEntry[]>(lesson?.subjects ?? []);
+  const [busy, setBusy] = useState(false);
+  const [formError, setFormError] = useState("");
+  const formRef = useRef<HTMLFormElement>(null);
+  useEffect(() => { formRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }); }, []);
+
+  // Volunteers whose code was made on the chosen day come first: they are the likely teachers.
+  // Others are listed once per name, using their most recent code.
+  const chapterCodes = codes.filter((code) => code.role === "volunteer" && code.chapter === kid.chapter);
+  const sameDay = chapterCodes.filter((code) => dayInIndia(code.createdAt) === date);
+  const seen = new Set(sameDay.map((code) => code.displayName));
+  const others = [...chapterCodes].sort((a, b) => b.createdAt.localeCompare(a.createdAt)).filter((code) => {
+    if (seen.has(code.displayName)) return false;
+    seen.add(code.displayName);
+    return true;
+  });
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const form = new FormData(event.currentTarget);
+    if (!lesson && !teacher) { setFormError("Choose who taught this session."); return; }
+    setBusy(true); setFormError("");
+    const note = { subjects, taught: form.get("taught"), homework: form.get("homework"), privateFeedback: form.get("privateFeedback") };
+    try {
+      if (lesson) {
+        await readJson(`/api/kids/${kid.id}/lessons`, { method: "PATCH", body: JSON.stringify({ lessonId: lesson.id, ...note }) });
+        onSaved(`Session note for ${kid.name} updated.`);
+      } else {
+        const result = await readJson<{ lesson: { volunteerName: string } }>(`/api/kids/${kid.id}/lessons`, {
+          method: "POST",
+          body: JSON.stringify({ source: "late", date, ...(teacher === OTHER ? { volunteerName: form.get("volunteerName") } : { volunteerCodeId: teacher }), ...note }),
+        });
+        onSaved(`Missed session added for ${kid.name}, taught by ${result.lesson.volunteerName}.`);
+      }
+    } catch (reason) {
+      const message = errorMessage(reason, "Could not save this session.");
+      if (message) setFormError(message);
+    } finally { setBusy(false); }
+  }
+
+  return (
+    <form ref={formRef} className="session-form" onSubmit={submit}>
+      <div className="session-form-title">
+        <span className="session-form-icon"><Icon name="pencil" /></span>
+        <div>
+          <strong>{lesson ? `Edit session note · ${lesson.volunteerName}` : "Add a missed session"}</strong>
+          <small>{lesson ? prettyDate(lesson.createdAt) : "For when a volunteer taught but forgot to log it. It shows in that day’s drive under their name."}</small>
+        </div>
+      </div>
+      {formError && <div className="alert alert-error" role="alert"><Icon name="alert" />{formError}</div>}
+      {!lesson && (
+        <>
+          <label>Date of the session<input type="date" required value={date} max={todayInIndia()} onChange={(event) => setDate(event.target.value)} /></label>
+          <label>Who taught?
+            <select required value={teacher} onChange={(event) => setTeacher(event.target.value)}>
+              <option value="" disabled>Choose a volunteer</option>
+              {sameDay.length > 0 && <optgroup label={`Signed in on ${shortDate(`${date}T12:00:00+05:30`)}`}>
+                {sameDay.map((code) => <option key={code.id} value={code.id}>{code.displayName}{code.kidNames.length ? ` · ${code.kidNames.join(", ")}` : ""}</option>)}
+              </optgroup>}
+              {others.length > 0 && <optgroup label="Other volunteers">
+                {others.map((code) => <option key={code.id} value={code.id}>{code.displayName} · last code {shortDate(code.createdAt)}</option>)}
+              </optgroup>}
+              <option value={OTHER}>Someone else (type a name)</option>
+            </select>
+          </label>
+          {teacher === OTHER && <label>Volunteer’s name<input name="volunteerName" required maxLength={80} placeholder="Who taught?" /></label>}
+        </>
+      )}
+      <SubjectPicker value={subjects} onChange={setSubjects} legend="Subjects covered" />
+      <label>What was taught?<textarea name="taught" rows={3} defaultValue={lesson?.taught ?? ""} placeholder="Topics, activities, or progress…" /></label>
+      <label>Homework to practise<textarea name="homework" rows={2} defaultValue={lesson?.homework ?? ""} placeholder="What should they work on before next time?" /></label>
+      <label>Private feedback <span className="field-hint">Only managers, reviewers, and admins can see this.</span><textarea name="privateFeedback" rows={2} defaultValue={lesson?.privateFeedback ?? ""} placeholder="Anything helpful for the team to know…" /></label>
+      <div className="modal-actions">
+        <button type="button" className="secondary-action" onClick={onCancel}>Cancel</button>
+        <button className="primary-action" type="submit" disabled={busy}>{busy ? "Saving…" : lesson ? "Update note" : "Add session"}</button>
+      </div>
+    </form>
+  );
+}
+
 type Props = {
   kid: Kid;
   user: User;
+  codes: Code[];
   canManageKids: boolean;
   onBack: () => void;
   onEdit: () => void;
@@ -113,9 +205,11 @@ type Props = {
   onError: (message: string | null) => void;
 };
 
-export function KidDetail({ kid, user, canManageKids, onBack, onEdit, onSaved, onError }: Props) {
+export function KidDetail({ kid, user, codes, canManageKids, onBack, onEdit, onSaved, onError }: Props) {
   const [lessons, setLessons] = useState<Lesson[] | null>(null);
   const [version, setVersion] = useState(0);
+  // "new" while adding a missed session, a lesson id while editing one, null when the form is closed.
+  const [lateForm, setLateForm] = useState<string | null>(null);
   const canAddLesson = user.role === "volunteer";
 
   // Parent renders this with key={kid.id}, so switching children starts fresh and a slow response for one child cannot overwrite another's.
@@ -191,8 +285,20 @@ export function KidDetail({ kid, user, canManageKids, onBack, onEdit, onSaved, o
         />
       )}
 
+      {canManageKids && lateForm && lessons && (
+        <LateEntryForm
+          key={lateForm}
+          kid={kid}
+          codes={codes}
+          lesson={lessons.find((lesson) => lesson.id === lateForm)}
+          onCancel={() => setLateForm(null)}
+          onSaved={(message) => { setLateForm(null); setVersion((value) => value + 1); onSaved(message); }}
+        />
+      )}
+
       <div className="history-heading">
         <div><h3>Learning history</h3><p>Every session, newest first.</p></div>
+        {canManageKids && !lateForm && <button type="button" className="secondary-action" onClick={() => setLateForm("new")}><Icon name="plus" size={16} />Add a missed session</button>}
       </div>
 
       {lessons === null ? (
@@ -211,6 +317,7 @@ export function KidDetail({ kid, user, canManageKids, onBack, onEdit, onSaved, o
                     {lesson.volunteerName}
                     {lesson.source === "pre_vidyalog" && <small className="history-badge">Past history</small>}
                     {lesson.canEdit && <small className="history-badge is-mine">Your note today</small>}
+                    {lesson.addedLaterBy && <small className="history-badge is-late" title="Recorded after the session by an admin or manager">Added later by {lesson.addedLaterBy}</small>}
                   </strong>
                   <time dateTime={lesson.createdAt}>{lesson.dateKnown === false ? "Date not recorded" : prettyDate(lesson.createdAt)}</time>
                 </div>
@@ -218,6 +325,7 @@ export function KidDetail({ kid, user, canManageKids, onBack, onEdit, onSaved, o
                 {lesson.taught && <p><b>Lesson:</b> {lesson.taught}</p>}
                 {lesson.homework && <p><b>Homework:</b> {lesson.homework}</p>}
                 {lesson.privateFeedback && <p className="private-feedback"><b>Team note:</b> {lesson.privateFeedback}</p>}
+                {lesson.coordinatorCanEdit && !lateForm && <button type="button" className="secondary-action compact" onClick={() => setLateForm(lesson.id)}><Icon name="pencil" size={14} />Edit</button>}
               </div>
             </li>
           ))}

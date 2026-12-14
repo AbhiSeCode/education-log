@@ -13,11 +13,12 @@ type Props = {
   user: User;
   onCreate: (preset: CodePreset) => void;
   onRevoke: (code: Code) => void;
+  onAssign: (code: Code) => void;
   onResetAdmin: () => void;
   onCopy: (value: string) => void;
 };
 
-export function CodesTab({ codes, user, onCreate, onRevoke, onResetAdmin, onCopy }: Props) {
+export function CodesTab({ codes, user, onCreate, onRevoke, onAssign, onResetAdmin, onCopy }: Props) {
   const [status, setStatus] = useState<Status>("active");
   const [role, setRole] = useState<Role | "">("");
   const [query, setQuery] = useState("");
@@ -85,6 +86,7 @@ export function CodesTab({ codes, user, onCreate, onRevoke, onResetAdmin, onCopy
                     <strong>{code.displayName}</strong>
                     <small>{roleNames[code.role] ?? code.role} · {code.chapter ?? "All chapters"}</small>
                     {code.kidNames.length > 0 && <small className="code-kids">Children: {code.kidNames.join(", ")}</small>}
+                    {code.role === "volunteer" && active && code.kidNames.length === 0 && <small className="code-kids">No children assigned</small>}
                   </div>
                 </div>
                 <div className="code-expiry">
@@ -97,11 +99,8 @@ export function CodesTab({ codes, user, onCreate, onRevoke, onResetAdmin, onCopy
                     : <small>{active ? "Older code · not viewable" : "Code hidden"}</small>}
                 </div>
                 <div className="code-row-actions">
-                  {code.role === "volunteer" && code.kidIds.length > 0 && (
-                    active
-                      ? <small className="muted-text" title="Children can only have one active volunteer code at a time.">Repeat available after this code ends</small>
-                      : <button type="button" className="secondary-action compact" onClick={() => onCreate({ role: "volunteer", displayName: "", kidIds: code.kidIds })}>Repeat assignment</button>
-                  )}
+                  {code.role === "volunteer" && active && <button type="button" className="secondary-action compact" onClick={() => onAssign(code)}>Change children</button>}
+                  {code.role === "volunteer" && !active && code.kidIds.length > 0 && <button type="button" className="secondary-action compact" onClick={() => onCreate({ role: "volunteer", displayName: "", kidIds: code.kidIds })}>Repeat assignment</button>}
                   {canRevoke(code) && <button type="button" className="danger-link" onClick={() => onRevoke(code)}>Revoke</button>}
                 </div>
               </article>

@@ -23,6 +23,8 @@ Never commit `.env.local` or paste its values into chat. `.env.example` contains
 - Volunteer endpoints return only assigned children and omit private feedback. Manager, Reviewer, and Admin endpoints can read private feedback within their allowed scope.
 - Admins can manually reset their access code; other active sessions from the previous Admin code are revoked.
 - Coordinators can view active codes again in code history; revoked and expired codes are not decrypted. Managers can revoke volunteer and reviewer codes in their chapter; only admins can revoke manager codes.
+- Admins and Managers can change which children an active volunteer code has ("Change children"), or pick an already-assigned child when creating a code. The child moves off the other volunteer's list; that volunteer keeps the same code and stays signed in.
+- Admins and Managers can add a missed session from a child's page, credited to the volunteer who taught it (one of the chapter's volunteer codes, or a typed name). It joins that date's drive, shows "Added later by …", and only these late entries can be edited by Admins and Managers.
 - Session notes can record every subject covered that day, each with its own progress level (Needs help / Getting there / Confident). The child page summarizes the latest level per subject. Notes saved with the earlier single-subject fields still display.
 
 Before adding real child data to a hosted deployment, review the hosting provider's current data terms and turn off any use of submitted content for model training. In particular, Vercel's current Hobby and trial Pro terms describe model-training use of content; verify the applicable account setting or use a plan/provider with terms suitable for this data.

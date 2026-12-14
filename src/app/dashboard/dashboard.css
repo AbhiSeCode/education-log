@@ -175,6 +175,8 @@
 .lesson-content p { margin: 0; color: var(--text); font-size: 15px; line-height: 1.55; overflow-wrap: anywhere; }
 .lesson-content p.private-feedback { padding: 8px 10px; border-left: 3px solid #d99a4e; border-radius: 0 8px 8px 0; background: #fff7ec; }
 .history-badge { display: inline-block; margin-left: 8px; padding: 2px 8px; border-radius: 999px; background: #fdf1d8; color: var(--warning); font-size: 12px; font-weight: 800; vertical-align: 1px; }
+.lesson-content > .secondary-action { justify-self: start; }
+.history-badge.is-late { background: #e8eefc; color: #3553a5; }
 .history-badge.is-mine { background: var(--success-soft); color: var(--success); }
 .skeleton-row { height: 84px; border-radius: var(--radius); background: linear-gradient(90deg, #efeee7 25%, #f6f5ef 50%, #efeee7 75%); background-size: 200% 100%; animation: skeleton 1.3s ease-in-out infinite; }
 @keyframes skeleton { from { background-position: 200% 0; } to { background-position: -200% 0; } }
