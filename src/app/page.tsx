@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import { QRCodeSVG } from "qrcode.react";
 
 // The QR code always points at the public deployment, even when the page is opened locally or on a preview URL.
-const SHARE_URL = process.env.NEXT_PUBLIC_SITE_URL || "https://vidyalog.vercel.app/";
+const SHARE_URL = process.env.NEXT_PUBLIC_SITE_URL || "https://vidyalog.abhidwivedi.dev/";
 const SHARE_LABEL = new URL(SHARE_URL).host;
 
 // Read browser-only values without a setState-in-effect round trip; the server snapshot is empty.

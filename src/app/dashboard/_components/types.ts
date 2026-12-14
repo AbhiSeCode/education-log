@@ -10,6 +10,8 @@ export type Lesson = {
   id: string; volunteerName: string; taught: string; homework: string; subjects: SubjectEntry[];
   privateFeedback: string | null; editablePrivateFeedback?: string | null; createdAt: string;
   source?: "pre_vidyalog" | "session"; dateKnown?: boolean; canEdit?: boolean;
+  /** Name of the admin or manager who recorded this session afterwards, if any. */
+  addedLaterBy?: string | null; coordinatorCanEdit?: boolean;
 };
 export type Drive = {
   id: string; driveDate: string; chapter: string; volunteerNames: string[];

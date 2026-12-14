@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { ObjectId } from "mongodb";
 import { accessDenied, decryptAccessCode, encryptAccessCode, generateUniqueAccessCode, getSession, hashSecret, type AccessCode, type Role } from "@/lib/auth";
 import { getDb } from "@/lib/db";
+import { MAX_VOLUNTEER_KIDS, releaseFromOtherCodes } from "@/lib/assignments";
 
 const allowedRoles: Role[] = ["volunteer", "reviewer", "manager"];
 
@@ -36,7 +37,7 @@ export async function POST(request: Request) {
   try {
     const session = await getSession();
     if (!session || !["admin", "manager"].includes(session.role)) return accessDenied(session, "Not authorized.");
-    const body = await request.json().catch(() => null) as { displayName?: unknown; role?: unknown; chapter?: unknown; kidIds?: unknown } | null;
+    const body = await request.json().catch(() => null) as { displayName?: unknown; role?: unknown; chapter?: unknown; kidIds?: unknown; moveAssigned?: unknown } | null;
     const displayName = typeof body?.displayName === "string" ? body.displayName.trim().slice(0, 80) : "";
     const role = body?.role as Role;
     if (!displayName || !allowedRoles.includes(role)) return NextResponse.json({ error: "Enter a name and choose a valid role." }, { status: 400 });
@@ -45,28 +46,32 @@ export async function POST(request: Request) {
     if (!chapter) return NextResponse.json({ error: "Choose a valid chapter." }, { status: 400 });
 
     const rawKidIds = Array.isArray(body?.kidIds) ? body.kidIds : [];
-    if (role === "volunteer" && (rawKidIds.length < 1 || rawKidIds.length > 5)) return NextResponse.json({ error: "Assign between 1 and 5 children to a volunteer." }, { status: 400 });
+    if (role === "volunteer" && (rawKidIds.length < 1 || rawKidIds.length > MAX_VOLUNTEER_KIDS)) return NextResponse.json({ error: `Assign between 1 and ${MAX_VOLUNTEER_KIDS} children to a volunteer.` }, { status: 400 });
     if (role !== "volunteer" && rawKidIds.length) return NextResponse.json({ error: "Only volunteer codes can have assigned children." }, { status: 400 });
     const kidIds = rawKidIds.map((id) => typeof id === "string" && ObjectId.isValid(id) ? new ObjectId(id) : null);
     if (kidIds.some((id) => !id) || new Set(rawKidIds).size !== rawKidIds.length) return NextResponse.json({ error: "One or more child selections are invalid." }, { status: 400 });
 
     const db = await getDb();
-    if (!await db.collection("chapters").findOne({ name: chapter }, { projection: { _id: 1 } })) {
-      return NextResponse.json({ error: "Choose a valid chapter." }, { status: 400 });
-    }
     const codes = db.collection<AccessCode>("accessCodes");
     const ids = kidIds as ObjectId[];
-    if (ids.length) {
-      const matched = await db.collection("kids").countDocuments({ _id: { $in: ids }, chapter });
-      if (matched !== ids.length) return NextResponse.json({ error: "One or more children are outside this chapter." }, { status: 400 });
-      const now = new Date();
-      const alreadyAssigned = await codes.findOne({
+    const now = new Date();
+    // The three checks are independent, so they share one database round trip instead of three.
+    const [chapterExists, matched, alreadyAssigned, rawCode] = await Promise.all([
+      db.collection("chapters").findOne({ name: chapter }, { projection: { _id: 1 } }),
+      ids.length ? db.collection("kids").countDocuments({ _id: { $in: ids }, chapter }) : Promise.resolve(0),
+      ids.length ? codes.findOne({
         role: "volunteer", kidIds: { $in: ids }, expiresAt: { $gt: now }, revokedAt: { $exists: false },
-      }, { projection: { displayName: 1, expiresAt: 1 } });
-      if (alreadyAssigned) return NextResponse.json({ error: `One or more children are already assigned to ${alreadyAssigned.displayName} until ${alreadyAssigned.expiresAt?.toLocaleString("en-IN", { timeZone: "Asia/Kolkata" }) ?? "their code expires"}.` }, { status: 409 });
+      }, { projection: { displayName: 1, expiresAt: 1 } }) : Promise.resolve(null),
+      generateUniqueAccessCode(codes),
+    ]);
+    if (!chapterExists) return NextResponse.json({ error: "Choose a valid chapter." }, { status: 400 });
+    if (ids.length) {
+      if (matched !== ids.length) return NextResponse.json({ error: "One or more children are outside this chapter." }, { status: 400 });
+      // With moveAssigned the children are taken off their current volunteer below, instead of blocking the new code.
+      if (alreadyAssigned && body?.moveAssigned !== true) return NextResponse.json({ error: `One or more children are already assigned to ${alreadyAssigned.displayName} until ${alreadyAssigned.expiresAt?.toLocaleString("en-IN", { timeZone: "Asia/Kolkata" }) ?? "their code expires"}.` }, { status: 409 });
     }
-    const rawCode = await generateUniqueAccessCode(codes);
     const createdAt = new Date();
+    const movedFrom = body?.moveAssigned === true ? await releaseFromOtherCodes(db, ids, createdAt) : [];
     const duration = role === "volunteer" ? 2 * 60 * 60 * 1000 : 30 * 24 * 60 * 60 * 1000;
     const doc: AccessCode = {
       _id: new ObjectId(), displayName, codeHash: hashSecret(rawCode), encryptedCode: encryptAccessCode(rawCode), role, chapter,
@@ -76,6 +81,7 @@ export async function POST(request: Request) {
     return NextResponse.json({
       code: rawCode,
       codeRecord: { id: doc._id.toString(), displayName, role, chapter, kidIds: ids.map(String), createdAt: createdAt.toISOString(), expiresAt: doc.expiresAt?.toISOString() },
+      movedFrom,
       message: "Share this code with the person it is for. Coordinators can view it in code history while it is active.",
     }, { status: 201 });
   } catch (error) {
